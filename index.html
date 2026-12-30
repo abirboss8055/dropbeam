@@ -1,0 +1,315 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>DropBeam | Zero-Server P2P File Beam</title>
+    <meta name="description" content="Direct browser-to-browser file and text transfer using WebRTC DataChannels and QR code handshakes. Zero servers, zero cloud uploads.">
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/jsqr@1.4.0/dist/jsQR.js"></script>
+    <link rel="stylesheet" href="css/theme.css">
+</head>
+<body class="min-h-screen font-sans antialiased selection:bg-[#FFC93C] selection:text-[#2B2D31]">
+    <div class="max-w-5xl mx-auto px-4 sm:px-6 py-7">
+        <!-- Header -->
+        <header class="flex flex-col sm:flex-row sm:items-end justify-between gap-4 border-b border-[#383A40] pb-5 mb-6">
+            <div>
+                <div class="inline-flex items-center gap-2 bg-[#232529] border border-[#383A40] rounded-full px-3 py-1 mb-2.5">
+                    <span class="bg-[#D9DADC] text-[#2B2D31] text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-full">P2P</span>
+                    <span class="text-xs text-[#D9DADC]">WebRTC DataChannel &middot; Zero uploads &middot; QR handshake</span>
+                </div>
+                <h1 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-white">
+                    Drop<span class="bg-[#FFC93C] text-[#2B2D31] px-2 py-0.5 rounded-md ml-0.5">Beam</span>
+                </h1>
+                <p class="text-[#94969C] mt-1.5 text-sm sm:text-base">
+                    Pair two browsers directly with a QR code and beam files or text with no cloud storage in between.
+                </p>
+            </div>
+            <div class="flex items-center gap-2 text-xs font-mono">
+                <button id="btn-reset-top" type="button" class="hidden px-3 py-2 rounded-lg bg-[#232529] hover:bg-[#383A40] border border-[#383A40] text-[#D9DADC] font-semibold transition-colors">
+                    New Session
+                </button>
+                <span id="status-badge" class="bg-[#232529] border border-[#383A40] px-3 py-2 rounded-lg text-[#FFC93C] font-semibold">Idle</span>
+            </div>
+        </header>
+
+        <!-- SETUP / HANDSHAKE VIEW -->
+        <main id="setup-view" class="space-y-6">
+            <!-- Role Picker -->
+            <section id="role-cards" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+                <button id="btn-role-send" type="button" class="group text-left bg-[#232529] hover:border-[#FFC93C] border border-[#383A40] rounded-xl p-6 transition-all space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-mono font-bold uppercase tracking-wider bg-[#FFC93C] text-[#2B2D31] px-2.5 py-0.5 rounded">Device A</span>
+                        <span class="text-xs font-mono text-[#94969C] group-hover:text-[#FFC93C]">Step 1 &rarr;</span>
+                    </div>
+                    <h2 class="text-xl font-extrabold text-white">Start Beam (Show Offer QR)</h2>
+                    <p class="text-sm text-[#94969C] leading-relaxed">
+                        Generate a one-time pairing QR code on this device, then scan the reply QR from the second device. Both sides can send and receive once paired.
+                    </p>
+                </button>
+
+                <button id="btn-role-receive" type="button" class="group text-left bg-[#232529] hover:border-[#FFC93C] border border-[#383A40] rounded-xl p-6 transition-all space-y-3">
+                    <div class="flex items-center justify-between">
+                        <span class="text-[11px] font-mono font-bold uppercase tracking-wider bg-[#D9DADC] text-[#2B2D31] px-2.5 py-0.5 rounded">Device B</span>
+                        <span class="text-xs font-mono text-[#94969C] group-hover:text-[#FFC93C]">Join &rarr;</span>
+                    </div>
+                    <h2 class="text-xl font-extrabold text-white">Join Beam (Scan Offer QR)</h2>
+                    <p class="text-sm text-[#94969C] leading-relaxed">
+                        Scan Device A's QR code using your camera (or upload a screenshot), then show the generated reply QR back to finish pairing.
+                    </p>
+                </button>
+            </section>
+
+            <!-- Tips Bar -->
+            <section id="network-note" class="bg-[#232529] border border-[#383A40] rounded-xl p-4 text-xs text-[#94969C] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span>
+                    Best performance is typically on the same Wi-Fi network or hotspot. Strict corporate firewalls or symmetric mobile NATs may block direct connections without a relay server.
+                </span>
+                <span class="font-mono text-[#D9DADC] shrink-0">HTTPS / Local</span>
+            </section>
+
+            <!-- SENDER PANEL (Device A) -->
+            <section id="sender-panel" class="hidden bg-[#232529] border border-[#383A40] rounded-xl p-6 space-y-6">
+                <div class="flex items-center justify-between border-b border-[#383A40] pb-4">
+                    <div>
+                        <span class="text-[11px] font-mono uppercase tracking-wider text-[#FFC93C]">Device A Setup</span>
+                        <h2 class="text-lg font-extrabold text-white">Share Offer QR &amp; Scan Reply</h2>
+                    </div>
+                    <button id="btn-sender-cancel" type="button" class="text-xs font-mono text-[#94969C] hover:text-white">Cancel</button>
+                </div>
+
+                <div id="sender-gathering" class="py-10 text-center space-y-3">
+                    <div class="spinner mx-auto"></div>
+                    <p class="text-sm text-white font-semibold">Gathering network candidates...</p>
+                    <p class="text-xs text-[#94969C]">Discovering local Wi-Fi and STUN routes (takes about 2 to 4 seconds).</p>
+                </div>
+
+                <div id="sender-ready" class="hidden grid grid-cols-1 md:grid-cols-2 gap-6 items-start">
+                    <!-- Show Offer QR -->
+                    <div class="bg-[#1E2024] border border-[#383A40] rounded-xl p-5 flex flex-col items-center space-y-3">
+                        <span class="text-xs font-bold uppercase tracking-wider text-white">1. Scan This on Device B</span>
+                        <div class="qr-surface rounded-xl p-3 bg-white shadow-lg">
+                            <canvas id="offer-qr-canvas" class="block max-w-full h-auto"></canvas>
+                        </div>
+                        <div class="flex items-center gap-2 text-[11px] font-mono text-[#94969C]">
+                            <span id="offer-qr-meta">QR ready</span>
+                            <button id="btn-zoom-offer" type="button" class="text-[#FFC93C] hover:underline">Enlarge QR</button>
+                        </div>
+                        <div class="w-full pt-2 border-t border-[#383A40] space-y-2">
+                            <label for="offer-code-text" class="block text-[10px] font-mono uppercase text-[#94969C]">Or Copy Short Offer Code</label>
+                            <div class="flex gap-2">
+                                <input id="offer-code-text" type="text" readonly class="flex-1 min-w-0 bg-[#232529] border border-[#383A40] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#D9DADC] focus:outline-none" />
+                                <button id="btn-copy-offer" type="button" class="px-3 py-1.5 rounded-lg bg-[#2B2D31] hover:bg-[#383A40] border border-[#383A40] text-xs font-semibold text-white shrink-0">Copy</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Accept Answer QR -->
+                    <div class="bg-[#1E2024] border border-[#383A40] rounded-xl p-5 space-y-4">
+                        <div class="space-y-1">
+                            <span class="text-xs font-bold uppercase tracking-wider text-white">2. Complete Pairing</span>
+                            <p class="text-xs text-[#94969C]">Once Device B shows its Answer QR, scan it below or paste its Answer code.</p>
+                        </div>
+
+                        <button id="btn-scan-answer" type="button" class="w-full px-4 py-3 rounded-lg bg-[#FFC93C] hover:bg-[#FFD566] text-[#2B2D31] text-sm font-extrabold uppercase tracking-wider transition-colors">
+                            Scan Answer QR
+                        </button>
+
+                        <div class="space-y-2 pt-3 border-t border-[#383A40]">
+                            <label for="answer-paste-input" class="block text-[11px] font-mono uppercase text-[#94969C]">Or Paste Answer Code</label>
+                            <textarea id="answer-paste-input" rows="3" placeholder="Paste [DB1:...] answer code here" class="w-full bg-[#232529] border border-[#383A40] rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-[#94969C] focus:outline-none focus:border-[#FFC93C]"></textarea>
+                            <button id="btn-submit-answer" type="button" class="w-full px-4 py-2 rounded-lg bg-[#2B2D31] hover:bg-[#383A40] border border-[#383A40] text-white text-xs font-bold transition-colors">
+                                Connect with Code
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- RECEIVER PANEL (Device B) -->
+            <section id="receiver-panel" class="hidden bg-[#232529] border border-[#383A40] rounded-xl p-6 space-y-6">
+                <div class="flex items-center justify-between border-b border-[#383A40] pb-4">
+                    <div>
+                        <span class="text-[11px] font-mono uppercase tracking-wider text-[#FFC93C]">Device B Setup</span>
+                        <h2 class="text-lg font-extrabold text-white">Scan Offer QR &amp; Show Reply</h2>
+                    </div>
+                    <button id="btn-receiver-cancel" type="button" class="text-xs font-mono text-[#94969C] hover:text-white">Cancel</button>
+                </div>
+
+                <!-- Step 1: Scan or Paste Offer -->
+                <div id="receiver-step1" class="max-w-lg mx-auto bg-[#1E2024] border border-[#383A40] rounded-xl p-5 space-y-4">
+                    <div class="space-y-1">
+                        <span class="text-xs font-bold uppercase tracking-wider text-white">1. Scan Offer QR from Device A</span>
+                        <p class="text-xs text-[#94969C]">Point your camera at Device A's screen, or paste its short Offer code below.</p>
+                    </div>
+                    <button id="btn-scan-offer" type="button" class="w-full px-4 py-3 rounded-lg bg-[#FFC93C] hover:bg-[#FFD566] text-[#2B2D31] text-sm font-extrabold uppercase tracking-wider transition-colors">
+                        Scan Offer QR
+                    </button>
+                    <div class="space-y-2 pt-3 border-t border-[#383A40]">
+                        <label for="offer-paste-input" class="block text-[11px] font-mono uppercase text-[#94969C]">Or Paste Offer Code</label>
+                        <textarea id="offer-paste-input" rows="3" placeholder="Paste [DB1:...] offer code here" class="w-full bg-[#232529] border border-[#383A40] rounded-lg px-3 py-2 text-xs font-mono text-white placeholder-[#94969C] focus:outline-none focus:border-[#FFC93C]"></textarea>
+                        <button id="btn-submit-offer" type="button" class="w-full px-4 py-2 rounded-lg bg-[#2B2D31] hover:bg-[#383A40] border border-[#383A40] text-white text-xs font-bold transition-colors">
+                            Generate Reply QR
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Gathering Answer Candidates -->
+                <div id="receiver-gathering" class="hidden py-10 text-center space-y-3">
+                    <div class="spinner mx-auto"></div>
+                    <p class="text-sm text-white font-semibold">Generating reply route...</p>
+                    <p class="text-xs text-[#94969C]">Gathering local and STUN candidates for Device A.</p>
+                </div>
+
+                <!-- Step 2: Show Answer QR -->
+                <div id="receiver-step2" class="hidden max-w-md mx-auto bg-[#1E2024] border border-[#383A40] rounded-xl p-5 flex flex-col items-center space-y-3">
+                    <span class="text-xs font-bold uppercase tracking-wider text-white">2. Show This Answer QR to Device A</span>
+                    <div class="qr-surface rounded-xl p-3 bg-white shadow-lg">
+                        <canvas id="answer-qr-canvas" class="block max-w-full h-auto"></canvas>
+                    </div>
+                    <div class="flex items-center gap-2 text-[11px] font-mono text-[#94969C]">
+                        <span id="answer-qr-meta">QR ready</span>
+                        <button id="btn-zoom-answer" type="button" class="text-[#FFC93C] hover:underline">Enlarge QR</button>
+                    </div>
+                    <div class="w-full pt-2 border-t border-[#383A40] space-y-2">
+                        <label for="answer-code-text" class="block text-[10px] font-mono uppercase text-[#94969C]">Or Copy Short Answer Code</label>
+                        <div class="flex gap-2">
+                            <input id="answer-code-text" type="text" readonly class="flex-1 min-w-0 bg-[#232529] border border-[#383A40] rounded-lg px-2.5 py-1.5 text-[11px] font-mono text-[#D9DADC] focus:outline-none" />
+                            <button id="btn-copy-answer" type="button" class="px-3 py-1.5 rounded-lg bg-[#2B2D31] hover:bg-[#383A40] border border-[#383A40] text-xs font-semibold text-white shrink-0">Copy</button>
+                        </div>
+                    </div>
+                    <p class="text-[11px] text-[#FFC93C] font-mono pt-1">Waiting for Device A to scan...</p>
+                </div>
+            </section>
+        </main>
+
+        <!-- CONNECTED BEAM WORKSPACE -->
+        <main id="beam-view" class="hidden space-y-5">
+            <!-- Peer Status Banner -->
+            <section class="bg-[#232529] border border-[#FFC93C]/50 rounded-xl p-4 flex flex-wrap items-center justify-between gap-3">
+                <div class="flex flex-wrap items-center gap-3">
+                    <span class="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/30 text-emerald-300 text-xs font-bold">
+                        <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+                        Connected
+                    </span>
+                    <span id="conn-type-badge" class="text-xs font-mono px-2.5 py-1 rounded bg-[#1E2024] border border-[#383A40] text-[#D9DADC]">P2P Direct</span>
+                    <span class="text-xs font-mono text-[#94969C]">
+                        Verify Code: <strong id="sas-code" class="text-[#FFC93C] tracking-widest">----</strong>
+                    </span>
+                </div>
+                <button id="btn-disconnect" type="button" class="px-3.5 py-1.5 rounded-lg bg-[#1E2024] hover:bg-rose-500/20 border border-[#383A40] hover:border-rose-400 text-xs font-semibold text-[#D9DADC] hover:text-rose-200 transition-colors">
+                    Disconnect
+                </button>
+            </section>
+
+            <div class="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                <!-- Left Column: Drop Files & Beam Text -->
+                <div class="lg:col-span-6 space-y-5">
+                    <!-- File Dropzone -->
+                    <section class="bg-[#232529] border border-[#383A40] rounded-xl p-5 space-y-4">
+                        <div class="flex items-center justify-between gap-2">
+                            <h2 class="text-xs font-bold uppercase tracking-wider text-white">Beam Files</h2>
+                            <label class="flex items-center gap-2 text-xs text-[#94969C] cursor-pointer">
+                                <input id="auto-download-toggle" type="checkbox" checked />
+                                <span>Auto-save incoming</span>
+                            </label>
+                        </div>
+
+                        <div id="drop-zone" class="border-2 border-dashed border-[#383A40] hover:border-[#FFC93C] bg-[#1E2024] rounded-xl p-8 text-center transition-colors cursor-pointer space-y-2">
+                            <input id="file-input" type="file" multiple class="hidden" />
+                            <p class="text-sm font-bold text-white">Drop files here or click to browse</p>
+                            <p class="text-xs text-[#94969C]">Any format &middot; Multiple files queued automatically &middot; SHA-256 checked up to 30 MB</p>
+                            <div class="pt-2">
+                                <button id="btn-pick-files" type="button" class="px-4 py-2 rounded-lg bg-[#FFC93C] hover:bg-[#FFD566] text-[#2B2D31] text-xs font-extrabold uppercase tracking-wider transition-colors">
+                                    Select Files
+                                </button>
+                            </div>
+                        </div>
+
+                        <!-- Active Transfers -->
+                        <div id="active-transfers" class="space-y-2.5 empty:hidden"></div>
+                    </section>
+
+                    <!-- Quick Text / Link Beam -->
+                    <section class="bg-[#232529] border border-[#383A40] rounded-xl p-5 space-y-3">
+                        <h2 class="text-xs font-bold uppercase tracking-wider text-white">Beam Text or Link</h2>
+                        <textarea id="text-beam-input" rows="3" placeholder="Paste a URL, Wi-Fi password, or note to send instantly..." class="w-full bg-[#1E2024] border border-[#383A40] rounded-lg px-3.5 py-2.5 text-sm text-white placeholder-[#94969C] focus:outline-none focus:border-[#FFC93C]"></textarea>
+                        <div class="flex justify-end">
+                            <button id="btn-send-text" type="button" class="px-4 py-2 rounded-lg bg-[#2B2D31] hover:bg-[#383A40] border border-[#383A40] text-[#FFC93C] text-xs font-bold uppercase tracking-wider transition-colors">
+                                Send Text
+                            </button>
+                        </div>
+                    </section>
+                </div>
+
+                <!-- Right Column: Transfer History & Beamed Notes -->
+                <div class="lg:col-span-6 space-y-5">
+                    <section class="bg-[#232529] border border-[#383A40] rounded-xl p-5 space-y-3">
+                        <div class="flex items-center justify-between">
+                            <h2 class="text-xs font-bold uppercase tracking-wider text-white">Transfer Log</h2>
+                            <button id="btn-clear-log" type="button" class="text-[11px] font-mono text-[#94969C] hover:text-[#FFC93C]">Clear</button>
+                        </div>
+                        <div id="transfer-log" class="space-y-2.5 max-h-[300px] overflow-y-auto pr-1">
+                            <p class="text-xs text-[#94969C] py-4 text-center">Sent and received files will appear here.</p>
+                        </div>
+                    </section>
+
+                    <section class="bg-[#232529] border border-[#383A40] rounded-xl p-5 space-y-3">
+                        <h2 class="text-xs font-bold uppercase tracking-wider text-white">Beamed Notes</h2>
+                        <div id="text-log" class="space-y-2.5 max-h-[240px] overflow-y-auto pr-1">
+                            <p class="text-xs text-[#94969C] py-4 text-center">Instant text snippets will appear here.</p>
+                        </div>
+                    </section>
+                </div>
+            </div>
+        </main>
+    </div>
+
+    <!-- QR SCANNER MODAL -->
+    <div id="scanner-modal" class="hidden fixed inset-0 z-40 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-[#232529] border border-[#383A40] rounded-2xl max-w-md w-full overflow-hidden shadow-2xl">
+            <div class="flex items-center justify-between px-5 py-4 border-b border-[#383A40]">
+                <h3 id="scanner-title" class="text-sm font-bold text-white uppercase tracking-wider">Scan QR Code</h3>
+                <button id="btn-close-scanner" type="button" class="text-xs font-mono text-[#94969C] hover:text-white">Close</button>
+            </div>
+            <div class="p-4 space-y-3">
+                <div class="relative rounded-xl overflow-hidden bg-black aspect-square flex items-center justify-center">
+                    <video id="scanner-video" autoplay playsinline muted class="w-full h-full object-cover"></video>
+                    <div class="scan-reticle pointer-events-none"></div>
+                    <canvas id="scanner-canvas" class="hidden"></canvas>
+                </div>
+                <p id="scanner-status" class="text-xs text-center text-[#94969C] font-mono">Align the QR code inside the frame.</p>
+                <div class="pt-2 border-t border-[#383A40] flex items-center justify-center">
+                    <input id="scanner-file-input" type="file" accept="image/*" class="hidden" />
+                    <button id="btn-scan-file" type="button" class="w-full px-4 py-2 rounded-lg bg-[#1E2024] hover:bg-[#383A40] border border-[#383A40] text-xs font-semibold text-[#D9DADC] transition-colors">
+                        Scan from Screenshot / Image File
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- FULLSCREEN QR ZOOM MODAL -->
+    <div id="zoom-modal" class="hidden fixed inset-0 z-40 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+        <div class="bg-[#232529] border border-[#383A40] rounded-2xl p-6 max-w-lg w-full flex flex-col items-center space-y-4">
+            <div class="w-full flex items-center justify-between">
+                <h3 id="zoom-title" class="text-sm font-bold text-white uppercase tracking-wider">QR Code</h3>
+                <button id="btn-close-zoom" type="button" class="text-xs font-mono text-[#94969C] hover:text-white">Close</button>
+            </div>
+            <div class="bg-white p-4 rounded-xl shadow-xl">
+                <canvas id="zoom-qr-canvas" class="block max-w-full h-auto"></canvas>
+            </div>
+            <p class="text-xs text-[#94969C] text-center">Higher screen brightness helps the second camera scan faster.</p>
+        </div>
+    </div>
+
+    <!-- Toast -->
+    <div id="toast" class="hidden fixed bottom-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-lg bg-[#1E2024] border border-[#FFC93C] text-xs font-semibold text-white shadow-xl"></div>
+
+    <script src="js/codec.js"></script>
+    <script src="js/qr.js"></script>
+    <script src="js/rtc.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
